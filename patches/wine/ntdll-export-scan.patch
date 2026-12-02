@@ -1,0 +1,118 @@
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 52b6e70..b2b3802 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -1083,4 +1083,15 @@ static int find_name_in_exports( HMODULE module, const IMAGE_EXPORT_DIRECTORY *e
+     int min = 0, max = exports->NumberOfNames - 1;
+
++#if defined(__MINGW32__) && defined(__x86_64__) && !defined(__arm64ec__)
++    extern IMAGE_DOS_HEADER __ImageBase;
++
++    /* Winebuild puts one alias before the sorted x86-64 ntdll export names. */
++    if (max >= 0 && module == (HMODULE)&__ImageBase)
++    {
++        if (!strcmp( get_rva( module, names[0] ), name )) return ordinals[0];
++        min = 1;
++    }
++#endif
++
+     while (min <= max)
+     {
+diff --git a/tools/winebuild/spec32.c b/tools/winebuild/spec32.c
+index 062e65c..68dc23c 100644
+--- a/tools/winebuild/spec32.c
++++ b/tools/winebuild/spec32.c
+@@ -403,4 +403,8 @@ void output_exports( DLLSPEC *spec )
+ {
+     struct exports *exports = &spec->exports;
++    ORDDEF *const *names = exports->names;
++    ORDDEF **names_with_aliases = NULL;
++    ORDDEF aliases[] = { {.name = "NTQUERYVIRTUALMEMORY"}, {.name = "A_NTQUERYVIRTUALMEMORY"} };
++    int nb_names = exports->nb_names;
+     int i, fwd_size = 0;
+     int needs_imports = 0;
+@@ -440,4 +444,32 @@ void output_exports( DLLSPEC *spec )
+     }
+
++    if (is_pe() && target.cpu == CPU_x86_64 && !strcmp( spec->file_name, "ntdll.dll" ))
++    {
++        const ORDDEF *query = NULL;
++
++        /* The first alias serves linear scans. The second keeps searches for
++         * original names in the sorted suffix, even in independent PE readers. */
++        if (!nb_names || strcmp( aliases[1].name, names[0]->name ) >= 0)
++            fatal_error( "ntdll export names must sort after %s\n", aliases[1].name );
++        for (i = 0; i < nb_names; i++)
++        {
++            if (!strcmp( names[i]->name, "NtQueryVirtualMemory" )) query = names[i];
++            if (!strcmp( names[i]->name, aliases[0].name ))
++                fatal_error( "ntdll already exports %s\n", aliases[0].name );
++        }
++        if (!query || (query->flags & FLAG_FORWARD))
++            fatal_error( "ntdll requires a direct NtQueryVirtualMemory export\n" );
++
++        names_with_aliases = xmalloc( (nb_names + ARRAY_SIZE(aliases)) * sizeof(*names_with_aliases) );
++        for (i = 0; i < ARRAY_SIZE(aliases); i++)
++        {
++            aliases[i].ordinal = query->ordinal;
++            names_with_aliases[i] = &aliases[i];
++        }
++        memcpy( names_with_aliases + ARRAY_SIZE(aliases), names, nb_names * sizeof(*names) );
++        names = names_with_aliases;
++        nb_names += ARRAY_SIZE(aliases);
++    }
++
+     output( "\n/* export table */\n\n" );
+     output( "\t%s\n", get_asm_export_section() );
+@@ -453,7 +485,7 @@ void output_exports( DLLSPEC *spec )
+     output( "\t.long %u\n", exports->base );       /* Base */
+     output( "\t.long %u\n", nr_exports );          /* NumberOfFunctions */
+-    output( "\t.long %u\n", exports->nb_names );   /* NumberOfNames */
++    output( "\t.long %u\n", nb_names );            /* NumberOfNames */
+     output_rva( ".L__wine_spec_exports_funcs " );  /* AddressOfFunctions */
+-    if (exports->nb_names)
++    if (nb_names)
+     {
+         output_rva( ".L__wine_spec_exp_name_ptrs" ); /* AddressOfNames */
+@@ -495,5 +527,5 @@ void output_exports( DLLSPEC *spec )
+     }
+
+-    if (exports->nb_names)
++    if (nb_names)
+     {
+         /* output the function name pointers */
+@@ -502,8 +534,8 @@ void output_exports( DLLSPEC *spec )
+
+         output( "\n.L__wine_spec_exp_name_ptrs:\n" );
+-        for (i = 0; i < exports->nb_names; i++)
++        for (i = 0; i < nb_names; i++)
+         {
+             output_rva( ".L__wine_spec_exp_names + %u", namepos );
+-            namepos += strlen(exports->names[i]->name) + 1;
++            namepos += strlen(names[i]->name) + 1;
+         }
+
+@@ -511,9 +543,9 @@ void output_exports( DLLSPEC *spec )
+
+         output( "\n.L__wine_spec_exp_ordinals:\n" );
+-        for (i = 0; i < exports->nb_names; i++)
++        for (i = 0; i < nb_names; i++)
+         {
+-            output( "\t.short %d\n", exports->names[i]->ordinal - exports->base );
++            output( "\t.short %d\n", names[i]->ordinal - exports->base );
+         }
+-        if (exports->nb_names % 2)
++        if (nb_names % 2)
+         {
+             output( "\t.short 0\n" );
+@@ -532,7 +564,8 @@ void output_exports( DLLSPEC *spec )
+     output( "\n.L__wine_spec_exp_names:\n" );
+     output( "\t%s \"%s\"\n", get_asm_string_keyword(), spec->file_name );
+-    for (i = 0; i < exports->nb_names; i++)
++    for (i = 0; i < nb_names; i++)
+         output( "\t%s \"%s\"\n",
+-                 get_asm_string_keyword(), exports->names[i]->name );
++                 get_asm_string_keyword(), names[i]->name );
++    free( names_with_aliases );
+
+     /* output forward strings */

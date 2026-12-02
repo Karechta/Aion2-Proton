@@ -622,7 +622,13 @@ $(eval $(call rules-cmake,vosk,aarch64,unix))
 # HACK: glib 2.0 in the runtime is old and causes a lot of errors with a newer GCC
 WINE_CFLAGS += -Wno-discarded-qualifiers
 
+WINE_EXPORT_SCAN_PATCH := $(SRC)/patches/wine/ntdll-export-scan.patch
+WINE_EXPORT_SCAN_FILES := dlls/ntdll/loader.c tools/winebuild/spec32.c
+
+# The patch modifies these files in the build tree. Refresh them separately so
+# the source sync does not see their patched contents as changes on every run.
 WINE_SOURCE_ARGS = \
+  $(addprefix --exclude=/,$(WINE_EXPORT_SCAN_FILES)) \
   --exclude configure \
   --exclude autom4te.cache \
   --exclude include/config.h.in \
@@ -680,7 +686,11 @@ $(eval $(call rules-autoconf,wine,aarch64,unix))
 
 $(WINE_SRC)/configure: $(WINE_ORIGIN)/aclocal.m4
 
+$(OBJ)/.wine-source: $(WINE_EXPORT_SCAN_PATCH) $(addprefix $(WINE_ORIGIN)/,$(WINE_EXPORT_SCAN_FILES))
+
 $(OBJ)/.wine-post-source:
+	cd "$(WINE_ORIGIN)" && cp --parents $(WINE_EXPORT_SCAN_FILES) "$(WINE_SRC)"
+	patch --directory="$(WINE_SRC)" --strip=1 --batch --forward --fuzz=0 < "$(WINE_EXPORT_SCAN_PATCH)"
 	cd $(WINE_SRC) && XDG_CACHE_HOME=$(OBJ) dlls/winevulkan/make_vulkan -x vk.xml -X video.xml
 	-cd $(WINE_SRC) && tools/make_specfiles
 	touch $@
