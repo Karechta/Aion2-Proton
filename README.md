@@ -1,3 +1,28 @@
+# Aion2-Proton
+
+Proton Experimental with a [Wine patch](patches/wine/ntdll-export-scan.patch) for AION 2.
+
+## Build
+
+Use x86-64 Linux with Git, Bash, GNU Make, and a working Docker or Podman setup.
+
+```bash
+git clone --branch aion2-export-scan https://github.com/Karechta/Aion2-Proton.git &&
+cd Aion2-Proton &&
+git fetch --no-tags https://github.com/ValveSoftware/Proton.git tag experimental-11.0-20261123b &&
+git submodule update --init --recursive --depth 1 --jobs 8 &&
+make build_name=Aion2-Proton proton
+```
+
+The build is in `build/build-Aion2-Proton/dist/`. To install it for native Steam,
+run `make build_name=Aion2-Proton install` with `rsync` installed, then restart Steam.
+
+For troubleshooting, see [Valve's Proton build guide](https://github.com/ValveSoftware/Proton/blob/7d2df865ff88ea89171d1fe4cd02ec98d4099ef5/README.md#building-proton).
+
+---
+
+# Upstream Proton documentation
+
 Introduction
 ------------
 
